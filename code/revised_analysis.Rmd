@@ -1,0 +1,480 @@
+---
+title: "Home Run Derby and Batted-Ball Approach: Revised Analysis"
+subtitle: "Pull-Air% replaces the Pull-Air Index; whole-field hitters as a moderator"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+# All paths are relative to the repository root, whatever folder it was cloned
+# into: this file lives in code/, so the root is one level up.
+knitr::opts_knit$set(root.dir = normalizePath(".."))
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 7, fig.height = 4.2, dpi = 150)
+```
+
+```{r packages}
+# install.packages(c("lmtest", "sandwich", "car", "ggplot2", "patchwork", "knitr"))
+suppressPackageStartupMessages({
+  library(lmtest); library(sandwich); library(car)
+  library(ggplot2); library(patchwork); library(knitr)
+})
+```
+
+Run order: `python code/pull_batted_balls.py` → `python code/build_revised_outcomes.py`
+→ knit this file. It writes `data/Revised_*.csv`, `data/WholeField_*.csv` and
+`figures/figR*.png`.
+
+# 1. Data
+
+```{r data}
+d <- read.csv("data/Analysis_Dataset_Revised.csv", check.names = FALSE)
+names(d) <- gsub("/", "", gsub("%", "pct", names(d)))   # "PullAir%_1st" -> "PullAirpct_1st"
+d$derby <- as.integer(d$group == "derby")
+m     <- d[d$matched == 1, ]          # 71 participants + 71 controls
+parts <- d[d$group == "derby", ]      # all 85 eligible participants
+m$pair_id <- as.integer(m$pair_id)
+table(m$group)
+```
+
+# 2. Why the Pull-Air Index was replaced
+
+PAI = (zPull + zFB) / 2. A change in PAI is the average of two component changes,
+so the components can offset each other.
+
+```{r pai-cancellation}
+ref <- read.csv("data/PAI_Reference_Stats.csv")
+d$dz_pull <- d$fg_pull_change / ref$sd[ref$variable == "Pull%"]
+d$dz_fb   <- d$fg_fb_change   / ref$sd[ref$variable == "FB%"]
+opp   <- sign(d$dz_pull) != sign(d$dz_fb)
+small <- abs(d$PAI_change) < 0.10
+hidden <- small & pmax(abs(d$dz_pull), abs(d$dz_fb)) >= 0.30
+cancel <- data.frame(
+  quantity = c("player-seasons", "components moved in opposite directions",
+               "|change in PAI| < 0.10 SD",
+               "...of which a component moved >= 0.30 SD",
+               "correlation of component changes (dz_pull, dz_fb)",
+               "correlation of PAI change with Pull-Air% change"),
+  value = c(nrow(d), sum(opp), sum(small), sum(hidden),
+            round(cor(d$dz_pull, d$dz_fb), 2),
+            round(cor(d$PAI_change, d$PullAirpct_change, use = "complete.obs"), 2)))
+cancel
+write.csv(cancel, "data/Revised_PAI_Cancellation.csv", row.names = FALSE)
+```
+
+# 3. Model specification
+
+Every adjusted model has the same form. For outcome *Y*,
+
+ΔY = β0 + β1·Derby + β2·Y(H1) + β3·K% + β4·HR/FB + β5·EV + β6·LA + ε
+
+with the rule that a covariate is dropped when it **is** the outcome (the HR/FB
+model drops the Statcast first-half HR/FB, which duplicated its own baseline,
+r = .96, and inflated VIFs to 17–19). No outcome is built from any covariate:
+Pull-Air%, Pull% and Air% are ball-level rates in percentage points, not
+composites of standardised controls.
+
+Regressing a change ΔY = Y(H2) − Y(H1) on its own baseline Y(H1) is the same model
+as regressing Y(H2) on Y(H1) (ANCOVA): only the baseline coefficient shifts, by
+exactly 1, and β1 is identical. Section 4.1 verifies this numerically.
+
+```{r model-fn}
+COVARS <- c("k_pct_h1", "sc_hr_fb_h1", "avg_ev_h1", "avg_la_h1")
+
+fit_model <- function(outcome, baseline, data, drop = NULL) {
+  rhs <- c("derby", baseline, setdiff(COVARS, drop))
+  f <- reformulate(rhs, response = outcome)
+  cc <- data[complete.cases(data[, all.vars(f)]), ]
+  if (length(unique(cc$derby)) < 2)
+    stop(sprintf("%s: only one group has complete data (%d derby, %d control rows). ",
+                 outcome, sum(cc$derby == 1), sum(cc$derby == 0)),
+         "Finish code/pull_batted_balls.py and rerun code/build_revised_outcomes.py.")
+  lm(f, data = cc)
+}
+
+summ_row <- function(fit, label, role, alpha, units = "pp") {
+  s <- summary(fit); ct <- s$coefficients
+  ci <- confint(fit, "derby", level = 1 - alpha)
+  data.frame(outcome = label, role = role, units = units,
+             estimate = ct["derby", 1], se = ct["derby", 2], t = ct["derby", 3],
+             df = fit$df.residual, p = ct["derby", 4],
+             ci_level = 1 - alpha, ci_low = ci[1], ci_high = ci[2],
+             r2 = s$r.squared, adj_r2 = s$adj.r.squared, n = nobs(fit),
+             alpha = alpha, significant = ct["derby", 4] < alpha,
+             mde_80 = 2.8 * ct["derby", 2])        # 80% power, two-sided .05
+}
+
+coef_table <- function(fit, label) {
+  ct <- summary(fit)$coefficients
+  data.frame(model = label, term = rownames(ct), estimate = ct[, 1],
+             se = ct[, 2], t = ct[, 3], p = ct[, 4], row.names = NULL)
+}
+```
+
+# 4. Results
+
+```{r models}
+spec <- list(
+  # outcome,                 baseline,             label,                         role,                alpha, drop
+  list("PullAirpct_change",  "PullAirpct_1st",  "Pull-Air% (pulled LD + FB)",  "Primary",            0.05,  NULL),
+  list("Pullpct_change",     "Pullpct_1st",     "Pull%",                       "Component",          0.05,  NULL),
+  list("Airpct_change",      "Airpct_1st",      "Air% (LD + FB)",              "Component",          0.05,  NULL),
+  list("HRFB_change",        "HRFB_1st",        "HR/FB",                       "Secondary",          0.025, "sc_hr_fb_h1"),
+  list("HR_Pullpct_change",  "HR_Pullpct_1st",  "HR Pull%",                    "Secondary",          0.025, NULL),
+  list("fg_pull_change",     "fg_pull_1st",     "FanGraphs Pull%",             "Robustness (source)", 0.05, NULL),
+  list("fg_fb_change",       "fg_fb_1st",       "FanGraphs FB%",               "Robustness (source)", 0.05, NULL),
+  list("PAI_change",         "PAI_1st",         "Pull-Air Index (original)",   "Original (superseded)", 0.05, NULL))
+
+fits <- list(); rows <- list(); coefs <- list()
+for (s in spec) {
+  fit <- fit_model(s[[1]], s[[2]], m, drop = s[[6]])
+  fits[[s[[3]]]] <- fit
+  rows[[s[[3]]]] <- summ_row(fit, s[[3]], s[[4]], s[[5]],
+                             units = if (s[[1]] == "PAI_change") "SD" else "pp")
+  coefs[[s[[3]]]] <- coef_table(fit, s[[3]])
+}
+res <- do.call(rbind, rows); rownames(res) <- NULL
+coef_all <- do.call(rbind, coefs)
+write.csv(res, "data/Revised_Results.csv", row.names = FALSE)
+write.csv(coef_all, "data/Revised_Coefficients.csv", row.names = FALSE)
+
+fmt <- res; num <- sapply(fmt, is.numeric)
+fmt[num] <- lapply(fmt[num], function(x) round(x, 3))
+fmt[, c("outcome", "role", "estimate", "se", "t", "df", "p", "ci_low", "ci_high",
+        "r2", "adj_r2", "n", "mde_80")]
+```
+
+## 4.1 Full coefficient table, primary model
+
+```{r primary-table}
+kable(coef_all[coef_all$model == "Pull-Air% (pulled LD + FB)", -1], digits = 3)
+s <- summary(fits[[1]])
+cat(sprintf("R2 = %.3f, adj. R2 = %.3f, F(%d, %d) = %.2f, n = %d\n",
+            s$r.squared, s$adj.r.squared, s$fstatistic[2], s$fstatistic[3],
+            s$fstatistic[1], nobs(fits[[1]])))
+
+# Change-score vs. ANCOVA equivalence: identical Derby coefficient
+anc <- lm(update(formula(fits[[1]]), PullAirpct_2nd ~ .), data = m)
+c(change_model = coef(fits[[1]])["derby"], ancova_model = coef(anc)["derby"],
+  baseline_change = coef(fits[[1]])["PullAirpct_1st"], baseline_ancova = coef(anc)["PullAirpct_1st"])
+```
+
+## 4.2 Group means by half
+
+```{r means}
+vars <- c("PullAirpct", "Pullpct", "Airpct", "PullGBpct", "AirGivenPullpct",
+          "Oppopct", "SprayAngle", "HRFB", "HR_Pullpct")
+means <- do.call(rbind, lapply(vars, function(v) {
+  data.frame(variable = v,
+             derby_h1 = mean(m[m$derby == 1, paste0(v, "_1st")], na.rm = TRUE),
+             derby_h2 = mean(m[m$derby == 1, paste0(v, "_2nd")], na.rm = TRUE),
+             control_h1 = mean(m[m$derby == 0, paste0(v, "_1st")], na.rm = TRUE),
+             control_h2 = mean(m[m$derby == 0, paste0(v, "_2nd")], na.rm = TRUE))
+}))
+means$diff_in_change <- (means$derby_h2 - means$derby_h1) - (means$control_h2 - means$control_h1)
+write.csv(means, "data/Revised_Group_Means.csv", row.names = FALSE)
+kable(means, digits = 2)
+```
+
+## 4.3 Supporting tests
+
+```{r supporting}
+pt <- t.test(parts$PullAirpct_2nd, parts$PullAirpct_1st, paired = TRUE)
+wt <- t.test(PullAirpct_change ~ factor(derby, levels = c(1, 0)), data = m)
+supp <- data.frame(
+  analysis = c("Pull-Air% change within all participants (paired t)",
+               "Pull-Air% change, matched derby vs control (unadjusted Welch t)"),
+  estimate = c(pt$estimate, wt$estimate[1] - wt$estimate[2]),
+  ci_low = c(pt$conf.int[1], wt$conf.int[1]), ci_high = c(pt$conf.int[2], wt$conf.int[2]),
+  t = c(pt$statistic, wt$statistic), df = c(pt$parameter, wt$parameter),
+  p = c(pt$p.value, wt$p.value), n = c(nrow(parts), nrow(m)))
+write.csv(supp, "data/Revised_Supporting.csv", row.names = FALSE)
+kable(supp, digits = 3)
+```
+
+Exploratory regime check (timer 2015–2025 vs. swing-based 2026), as in the draft:
+
+```{r regime}
+m$cell <- interaction(m$regime, m$group, sep = "_")
+print(table(m$cell))
+av <- aov(PullAirpct_change ~ cell, data = m)
+print(summary(av))
+print(TukeyHSD(av))
+```
+
+## 4.4 Diagnostics and robustness
+
+Clustering by **player** is added because several hitters appear in more than one
+season. HR Pull% is also refit with weights proportional to the number of home
+runs behind each change (1 / (1/HR₁ + 1/HR₂)), so a hitter with one second-half
+home run no longer counts as much as one with twenty.
+
+```{r diagnostics}
+diag_rows <- list(); rob_rows <- list()
+rob <- function(fit, vc, label, type, alpha) {
+  ct <- coeftest(fit, vcov. = vc); q <- qt(1 - alpha / 2, fit$df.residual)
+  data.frame(model = label, se_type = type, estimate = ct["derby", 1], se = ct["derby", 2],
+             ci_low = ct["derby", 1] - q * ct["derby", 2],
+             ci_high = ct["derby", 1] + q * ct["derby", 2], p = ct["derby", 4], n = nobs(fit))
+}
+for (s in spec[1:5]) {
+  fit <- fits[[s[[3]]]]; data <- m[as.integer(rownames(model.frame(fit))), ]
+  cook <- cooks.distance(fit); flagged <- which(cook > 4 / nobs(fit)); v <- vif(fit)
+  diag_rows[[s[[3]]]] <- data.frame(
+    model = s[[3]], n = nobs(fit), shapiro_p = shapiro.test(resid(fit))$p.value,
+    breusch_pagan_p = bptest(fit)$p.value, reset_p = resettest(fit, power = 2:3)$p.value,
+    max_vif = max(v), max_vif_term = names(which.max(v)), n_cooks_over_4_n = length(flagged))
+  a <- s[[5]]
+  rob_rows[[length(rob_rows) + 1]] <- rob(fit, vcov(fit), s[[3]], "Classical OLS", a)
+  rob_rows[[length(rob_rows) + 1]] <- rob(fit, vcovHC(fit, type = "HC3"), s[[3]], "HC3 robust", a)
+  rob_rows[[length(rob_rows) + 1]] <- rob(fit, vcovCL(fit, cluster = data$pair_id), s[[3]], "Clustered by pair", a)
+  rob_rows[[length(rob_rows) + 1]] <- rob(fit, vcovCL(fit, cluster = data$mlbam_id), s[[3]], "Clustered by player", a)
+  if (length(flagged)) {
+    re <- lm(formula(fit), data = data[-flagged, ])
+    rob_rows[[length(rob_rows) + 1]] <- rob(re, vcov(re), s[[3]],
+                                            sprintf("Excluding %d influential obs.", length(flagged)), a)
+  }
+}
+hrw <- m[complete.cases(m[, c("HR_Pullpct_change", "HR_Pullpct_1st", COVARS)]) &
+           m$HR_1st > 0 & m$HR_2nd > 0, ]
+hrw$w <- 1 / (1 / hrw$HR_1st + 1 / hrw$HR_2nd)
+wfit <- lm(HR_Pullpct_change ~ derby + HR_Pullpct_1st + k_pct_h1 + sc_hr_fb_h1 +
+             avg_ev_h1 + avg_la_h1, data = hrw, weights = w)
+rob_rows[[length(rob_rows) + 1]] <- rob(wfit, vcovHC(wfit, type = "HC3"), "HR Pull%",
+                                        "Weighted by HR count (HC3)", 0.025)
+diag_tab <- do.call(rbind, diag_rows); rob_tab <- do.call(rbind, rob_rows)
+rownames(diag_tab) <- rownames(rob_tab) <- NULL
+write.csv(diag_tab, "data/Revised_Diagnostics.csv", row.names = FALSE)
+write.csv(rob_tab, "data/Revised_Robustness.csv", row.names = FALSE)
+kable(diag_tab, digits = 3)
+kable(rob_tab, digits = 3)
+```
+
+# 5. Whole-field hitters
+
+Question: do participants who **use the whole field** in the first half change
+more after the Derby than comparable non-participants? A whole-field hitter has
+the most room to move toward the pull side, so if Derby swings carry over, the
+effect should be largest for them.
+
+**Definition.** The benchmark is the average first-half spray distribution
+(Pull%, Cent%, Oppo%; Statcast, ball-level) across the entire analysis dataset:
+all 156 analyzed player-seasons, participants and matched controls together.
+A participant whose first-half Pull% is **below the dataset average** honors a
+whole-field approach; at or above it, the participant is pull-oriented. Each
+matched control is placed in its participant's group, so pairs are never split
+(controls were matched on first-half Pull%, so they sit close to their
+participant). All of this is exploratory (95% CIs, no correction, no claims).
+
+```{r wholefield-groups}
+avg <- colMeans(d[, c("Pullpct_1st", "Centpct_1st", "Oppopct_1st")])
+pull_avg <- avg[["Pullpct_1st"]]
+spray_avg <- data.frame(statistic = c("Pull%", "Cent%", "Oppo%"), dataset_mean = unname(avg),
+                        n_player_seasons = nrow(d))
+write.csv(spray_avg, "data/WholeField_Benchmark.csv", row.names = FALSE)
+kable(spray_avg, digits = 2)
+
+GROUPS <- c("Whole-field", "Pull-oriented")
+part_pull <- setNames(m$Pullpct_1st[m$derby == 1], m$pair_id[m$derby == 1])
+m$spray_group <- factor(ifelse(part_pull[as.character(m$pair_id)] < pull_avg, GROUPS[1], GROUPS[2]),
+                        levels = GROUPS)
+table(m$spray_group, m$group)
+# how many controls fall on the same side of the benchmark as their participant
+ctrl <- m[m$derby == 0, ]
+cat(sprintf("Controls on the same side of %.1f%% as their participant: %d of %d\n", pull_avg,
+            sum((ctrl$Pullpct_1st < pull_avg) == (ctrl$spray_group == GROUPS[1])), nrow(ctrl)))
+kable(aggregate(cbind(Pullpct_1st, Pullpct_2nd, Centpct_1st, Oppopct_1st, PullAirpct_1st, Airpct_1st) ~ spray_group + group,
+                data = m, FUN = mean), digits = 1)
+wf_parts <- m[m$derby == 1 & m$spray_group == GROUPS[1], c("player", "season", "Pullpct_1st", "Centpct_1st", "Oppopct_1st")]
+wf_parts[order(wf_parts$Pullpct_1st), ]
+```
+
+```{r wholefield-models}
+ff_out <- c("PullAirpct_change" = "Pull-Air%", "Pullpct_change" = "Pull%",
+            "Airpct_change" = "Air%", "Oppopct_change" = "Oppo%",
+            "PullGBpct_change" = "Pull-GB%", "SprayAngle_change" = "Mean spray angle")
+base_of <- function(o) sub("_change$", "_1st", o)
+m$pull_c <- m$Pullpct_1st - pull_avg          # centered at the dataset average
+
+ff_rows <- list(); int_rows <- list()
+for (o in names(ff_out)) {
+  # (a) Derby effect within each group: Derby x group interaction model
+  f <- reformulate(c("derby:spray_group", "spray_group", base_of(o), COVARS), response = o)
+  fit <- lm(f, data = m)
+  vc <- vcovCL(fit, cluster = m$mlbam_id[as.integer(rownames(model.frame(fit)))])
+  ct <- coeftest(fit, vcov. = vc); q <- qt(0.975, fit$df.residual)
+  term_of <- function(g) { t <- paste0("spray_group", g, ":derby")
+                           if (t %in% rownames(ct)) t else paste0("derby:spray_group", g) }
+  for (g in GROUPS) {
+    t <- term_of(g)
+    ff_rows[[length(ff_rows) + 1]] <- data.frame(
+      outcome = ff_out[[o]], spray_group = g, estimate = ct[t, 1], se = ct[t, 2],
+      ci_low = ct[t, 1] - q * ct[t, 2], ci_high = ct[t, 1] + q * ct[t, 2],
+      p = ct[t, 4], n_pairs = sum(m$spray_group == g & m$derby == 1))
+  }
+  # whole-field minus pull-oriented Derby effect, with its clustered SE
+  t1 <- term_of(GROUPS[1]); t2 <- term_of(GROUPS[2])
+  diff <- ct[t1, 1] - ct[t2, 1]
+  dse <- sqrt(vc[t1, t1] + vc[t2, t2] - 2 * vc[t1, t2])
+  # (b) continuous moderator: does the Derby effect shrink as first-half Pull% rises?
+  f2 <- reformulate(c("derby * pull_c", base_of(o), COVARS), response = o)
+  if (o == "Pullpct_change") f2 <- reformulate(c("derby * pull_c", COVARS), response = o)
+  fit2 <- lm(f2, data = m)
+  ct2 <- coeftest(fit2, vcov. = vcovCL(fit2, cluster = m$mlbam_id[as.integer(rownames(model.frame(fit2)))]))
+  int_rows[[o]] <- data.frame(outcome = ff_out[[o]],
+                              group_difference = diff, group_difference_se = dse,
+                              group_difference_p = 2 * pt(-abs(diff / dse), fit$df.residual),
+                              derby_at_avg_pull = ct2["derby", 1], derby_at_avg_p = ct2["derby", 4],
+                              interaction_per_pp = ct2["derby:pull_c", 1],
+                              interaction_se = ct2["derby:pull_c", 2],
+                              interaction_p = ct2["derby:pull_c", 4], n = nobs(fit2))
+}
+ff <- do.call(rbind, ff_rows); ints <- do.call(rbind, int_rows)
+rownames(ff) <- rownames(ints) <- NULL
+write.csv(ff, "data/WholeField_By_Group.csv", row.names = FALSE)
+write.csv(ints, "data/WholeField_Interaction.csv", row.names = FALSE)
+kable(ff, digits = 3)
+kable(ints, digits = 3)
+```
+
+Within all 85 participants (including the unmatched sluggers), by each participant's
+own first-half Pull% against the same benchmark:
+
+```{r wholefield-within}
+parts$spray_group <- factor(ifelse(parts$Pullpct_1st < pull_avg, GROUPS[1], GROUPS[2]), levels = GROUPS)
+within <- do.call(rbind, lapply(GROUPS, function(g) {
+  x <- parts[parts$spray_group == g, ]
+  do.call(rbind, lapply(c("PullAirpct_change", "Pullpct_change", "Airpct_change", "Oppopct_change"), function(o) {
+    tt <- t.test(x[[o]])
+    data.frame(spray_group = g, outcome = ff_out[[o]], n = nrow(x), mean_change = tt$estimate,
+               ci_low = tt$conf.int[1], ci_high = tt$conf.int[2], p = tt$p.value)
+  }))
+}))
+rownames(within) <- NULL
+write.csv(within, "data/WholeField_Within_Participants.csv", row.names = FALSE)
+kable(within, digits = 2)
+# the same split for matched controls (by their own first-half Pull%), for comparison
+ctrl_within <- do.call(rbind, lapply(GROUPS, function(g) {
+  x <- ctrl[(ctrl$Pullpct_1st < pull_avg) == (g == GROUPS[1]), ]
+  data.frame(spray_group = g, n = nrow(x), pull_1st = mean(x$Pullpct_1st), pull_2nd = mean(x$Pullpct_2nd),
+             pull_change = mean(x$Pullpct_change))
+}))
+write.csv(ctrl_within, "data/WholeField_Within_Controls.csv", row.names = FALSE)
+kable(ctrl_within, digits = 2)
+```
+
+# 6. Figures
+
+```{r figures, fig.height=4}
+DERBY <- "#2a78d6"; CONTROL <- "#eb6834"; NEUTRAL <- "#9a9993"
+INK <- "#0b0b0b"; INK2 <- "#52514e"; GRID <- "#e6e5e1"
+theme_paper <- function() theme_minimal(base_size = 11) +
+  theme(text = element_text(colour = INK), axis.text = element_text(colour = INK2),
+        axis.title = element_text(colour = INK2),
+        panel.grid.major = element_line(colour = GRID, linewidth = 0.4),
+        panel.grid.minor = element_blank(), plot.title = element_text(face = "bold", size = 12),
+        plot.subtitle = element_text(colour = INK2, size = 10),
+        plot.caption = element_text(colour = INK2, size = 8, hjust = 0),
+        plot.title.position = "plot", plot.caption.position = "plot",
+        legend.position = "top", legend.justification = "left", legend.title = element_blank(),
+        plot.background = element_rect(fill = "white", colour = NA))
+wrap <- function(x, w = 115) paste(strwrap(x, w), collapse = "\n")
+save_fig <- function(p, file, h) ggsave(file.path("figures", file), p, width = 6.5, height = h, dpi = 300, bg = "white")
+
+# R1: why PAI misleads - component changes and where PAI hides them
+d$pai_case <- ifelse(hidden, "PAI change < 0.10 but a component moved >= 0.30 SD", "Other player-seasons")
+r1 <- ggplot(d, aes(dz_pull, dz_fb)) +
+  geom_abline(slope = -1, intercept = 0, colour = INK2, linetype = "dashed", linewidth = 0.4) +
+  geom_hline(yintercept = 0, colour = GRID) + geom_vline(xintercept = 0, colour = GRID) +
+  geom_point(aes(colour = pai_case), size = 2, alpha = 0.8) +
+  scale_colour_manual(values = c("PAI change < 0.10 but a component moved >= 0.30 SD" = CONTROL,
+                                 "Other player-seasons" = NEUTRAL)) +
+  coord_equal() +
+  labs(title = "Pull% and FB% often move in opposite directions",
+       subtitle = "First-to-second-half change in each Pull-Air Index component (SD units)",
+       x = "Change in z(Pull%)", y = "Change in z(FB%)",
+       caption = wrap(sprintf("Points on the dashed line have zero change in the Pull-Air Index regardless of how far they moved. %d of %d player-seasons had components moving in opposite directions.", sum(opp), nrow(d)), 95)) +
+  theme_paper() + guides(colour = guide_legend(ncol = 1))
+save_fig(r1, "figR1_pai_cancellation.png", 5.2); r1
+
+# R2: Pull-Air%, Pull%, Air% by half
+by_half <- function(v) do.call(rbind, lapply(c(1, 0), function(g) do.call(rbind, lapply(c("1st", "2nd"), function(h) {
+  x <- m[m$derby == g, paste0(v, "_", h)]; x <- x[!is.na(x)]; se <- sd(x) / sqrt(length(x))
+  data.frame(Group = ifelse(g == 1, "Derby participants", "Matched controls"),
+             Half = ifelse(h == "1st", "First half", "Second half"),
+             mean = mean(x), lo = mean(x) - qt(.975, length(x) - 1) * se,
+             hi = mean(x) + qt(.975, length(x) - 1) * se)
+}))))
+panel <- function(v, ttl) {
+  s <- by_half(v); dodge <- position_dodge(0.15)
+  ggplot(s, aes(Half, mean, colour = Group, group = Group)) +
+    geom_line(linewidth = 0.9, position = dodge) +
+    geom_errorbar(aes(ymin = lo, ymax = hi), width = 0.06, position = dodge) +
+    geom_point(size = 2.6, position = dodge) +
+    scale_colour_manual(values = c("Derby participants" = DERBY, "Matched controls" = CONTROL)) +
+    labs(title = ttl, x = NULL, y = "% of batted balls") + theme_paper() +
+    theme(plot.title = element_text(size = 10))
+}
+r2 <- (panel("PullAirpct", "Pull-Air% (primary)") | panel("Pullpct", "Pull%") | panel("Airpct", "Air%")) +
+  plot_layout(guides = "collect") +
+  plot_annotation(title = "Pulled balls in the air, and each component, by half",
+                  subtitle = "Means for 71 matched pairs; error bars are 95% CIs",
+                  theme = theme_paper()) & theme(legend.position = "top")
+save_fig(r2, "figR2_pullair_by_half.png", 3.8); r2
+
+# R3: forest of adjusted Derby effects (pp outcomes)
+fr <- res[res$units == "pp", ]
+fr$label <- sprintf("%s  [%s]  p = %.3f", fr$outcome, fr$role, fr$p)
+fr$label <- factor(fr$label, levels = rev(fr$label))
+r3 <- ggplot(fr, aes(estimate, label)) +
+  geom_vline(xintercept = 0, colour = INK2) +
+  geom_errorbar(aes(xmin = ci_low, xmax = ci_high), orientation = "y", width = 0.2, colour = DERBY) +
+  geom_point(aes(shape = role), colour = DERBY, size = 3, fill = "white", stroke = 1.1) +
+  scale_shape_manual(values = c("Primary" = 18, "Component" = 16, "Secondary" = 15,
+                                "Robustness (source)" = 21)) +
+  labs(title = "Adjusted Derby-minus-control difference in first-to-second-half change",
+       x = "Percentage points", y = NULL,
+       caption = wrap("95% CIs, except secondary outcomes (97.5%, Bonferroni). Each model adjusts for the outcome's own first-half value and first-half K%, HR/FB, exit velocity and launch angle.", 100)) +
+  theme_paper() + theme(legend.position = "none")
+save_fig(r3, "figR3_effects.png", 3.8); r3
+
+# R4: whole-field vs pull-oriented - Derby effect by group
+ffp <- ff[ff$outcome %in% c("Pull-Air%", "Pull%", "Air%", "Oppo%"), ]
+ffp$spray_group <- factor(ffp$spray_group, levels = rev(GROUPS))
+ffp$outcome <- factor(ffp$outcome, levels = c("Pull-Air%", "Pull%", "Air%", "Oppo%"))
+r4 <- ggplot(ffp, aes(estimate, spray_group)) +
+  geom_vline(xintercept = 0, colour = INK2) +
+  geom_errorbar(aes(xmin = ci_low, xmax = ci_high), orientation = "y", width = 0.2, colour = DERBY) +
+  geom_point(colour = DERBY, size = 2.6) +
+  facet_wrap(~outcome, nrow = 1) +
+  labs(title = "Derby effect for whole-field and pull-oriented participants",
+       subtitle = "Adjusted Derby-minus-control difference in first-to-second-half change",
+       x = "Percentage points (95% CI, clustered by player)", y = NULL,
+       caption = wrap(sprintf("Whole-field: participant's first-half Pull%% below the dataset average of %.1f%% (%d pairs); pull-oriented: at or above it (%d pairs). Controls are grouped with their participant. Exploratory.", pull_avg, sum(m$derby == 1 & m$spray_group == GROUPS[1]), sum(m$derby == 1 & m$spray_group == GROUPS[2])), 100)) +
+  theme_paper()
+save_fig(r4, "figR4_wholefield_effects.png", 3.6); r4
+
+# R5: change in Pull% against first-half Pull%, by group
+r5 <- ggplot(m, aes(Pullpct_1st, Pullpct_change, colour = group)) +
+  geom_hline(yintercept = 0, colour = INK2, linewidth = 0.4) +
+  geom_vline(xintercept = pull_avg, colour = INK2, linetype = "dashed", linewidth = 0.4) +
+  geom_point(alpha = 0.7, size = 1.8) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, linewidth = 1) +
+  scale_colour_manual(values = c(derby = DERBY, control = CONTROL),
+                      labels = c(derby = "Derby participants", control = "Matched controls"),
+                      breaks = c("derby", "control")) +
+  labs(title = "Hitters who pulled less in the first half pulled more after it",
+       subtitle = "Change in Pull% against first-half Pull%, 71 matched pairs",
+       x = "First-half Pull% (Statcast)", y = "Change in Pull% (pp)",
+       caption = wrap(sprintf("Dashed line: dataset-average first-half Pull%% (%.1f%%); hitters to its left honor a whole-field approach. Slopes below zero in both groups reflect regression to the mean.", pull_avg), 100)) +
+  theme_paper()
+save_fig(r5, "figR5_pull_change_vs_baseline.png", 4); r5
+```
+
+```{r session}
+sessionInfo()
+```

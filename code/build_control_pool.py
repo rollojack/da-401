@@ -14,7 +14,7 @@ they are poor controls anyway.
 PA is not an outcome variable, so using 2nd-half PA for eligibility does not
 leak outcome information into the matching.
 
-Usage (from the repo root):
+Usage (from anywhere; relative paths are read from the repo root):
     python code/build_control_pool.py
 """
 import os
@@ -22,6 +22,9 @@ import json
 import importlib.util
 import urllib.request
 import pandas as pd
+
+# Run from anywhere: every path below is relative to the repository root.
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 API = "https://statsapi.mlb.com/api/v1"
 

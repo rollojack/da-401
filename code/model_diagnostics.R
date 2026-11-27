@@ -1,7 +1,12 @@
 # Regression assumption checks and robustness for the adjusted models in
 # code/primary_analysis.R.
 #
-# For each adjusted model (primary Pull-Air Index; secondary HR/FB and HR Pull%):
+# For each adjusted model (primary Pull-Air%; secondary HR/FB and HR Pull%).
+# Revised after peer review: the primary outcome is Pull-Air% (pulled line drives
+# + fly balls per batted ball) and the HR/FB model no longer includes the
+# Statcast first-half HR/FB, which duplicated its own baseline.
+# Full robustness tables for every revised model are in code/revised_analysis.Rmd;
+# this script draws the appendix diagnostic figure.
 #   - Normality of residuals: Shapiro-Wilk test + Q-Q plot
 #   - Constant variance: Breusch-Pagan test + residuals-vs-fitted plot
 #   - Linearity / functional form: Ramsey RESET test
@@ -11,28 +16,39 @@
 #   - Robust inference: the Derby estimate with heteroskedasticity-robust (HC3)
 #     standard errors and with standard errors clustered by matched pair
 #
-# Input:  data/Analysis_Dataset.csv
+# Input:  data/Analysis_Dataset_Revised.csv
 # Output: data/Model_Diagnostics.csv, data/Model_Robustness.csv,
 #         figures/figA1_diagnostics.png
 #
-# Run from the repo root:  Rscript code/model_diagnostics.R
+# Run (from anywhere):  Rscript code/model_diagnostics.R
+
+# Run from anywhere: find this script's folder (Rscript or source()) and move to
+# the repository root, so every path below is relative to the repo. Opening
+# da-401.Rproj in RStudio sets the same working directory.
+local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (!length(f)) f <- tryCatch(sys.frame(1)$ofile, error = function(e) NULL)
+  if (length(f)) setwd(file.path(dirname(normalizePath(f)), ".."))
+  if (!dir.exists("data")) stop("Set the working directory to the da-401 repository root.")
+})
 
 suppressPackageStartupMessages({
   library(lmtest); library(sandwich); library(car)
   library(ggplot2); library(patchwork)
 })
 
-d <- read.csv("data/Analysis_Dataset.csv", check.names = FALSE)
+d <- read.csv("data/Analysis_Dataset_Revised.csv", check.names = FALSE)
 names(d) <- gsub("[%/]", "_", names(d))
 d$derby <- as.integer(d$group == "derby")
 m <- d[d$matched == 1, ]
 
 COVARS <- "k_pct_h1 + sc_hr_fb_h1 + avg_ev_h1 + avg_la_h1"
 models <- list(
-  list(label = "Primary: Pull-Air Index", outcome = "PAI_change",
-       baseline = "PAI_1st", alpha = 0.05),
+  list(label = "Primary: Pull-Air%", outcome = "PullAir__change",
+       baseline = "PullAir__1st", alpha = 0.05),
   list(label = "Secondary: HR/FB", outcome = "HR_FB_change",
-       baseline = "HR_FB_1st", alpha = 0.025),
+       baseline = "HR_FB_1st", alpha = 0.025,
+       covars = "k_pct_h1 + avg_ev_h1 + avg_la_h1"),
   list(label = "Secondary: HR Pull%", outcome = "HR_Pull__change",
        baseline = "HR_Pull__1st", alpha = 0.025))
 
@@ -50,7 +66,8 @@ derby_row <- function(fit, vc, label, se_type, alpha) {
 }
 
 for (mod in models) {
-  f <- as.formula(paste(mod$outcome, "~ derby +", mod$baseline, "+", COVARS))
+  cv <- if (is.null(mod$covars)) COVARS else mod$covars
+  f <- as.formula(paste(mod$outcome, "~ derby +", mod$baseline, "+", cv))
   data <- m[complete.cases(m[, all.vars(f)]), ]
   data$pair_id <- as.integer(data$pair_id)
   fit <- lm(f, data = data)
@@ -125,5 +142,5 @@ print(rob_tab, row.names = FALSE)
 
 # Normality of the paired differences behind the supporting paired t-test
 parts <- d[d$group == "derby", ]
-cat("\nShapiro-Wilk on participants' PAI change (paired t-test): p =",
-    signif(shapiro.test(parts$PAI_change)$p.value, 3), "\n")
+cat("\nShapiro-Wilk on participants' Pull-Air% change (paired t-test): p =",
+    signif(shapiro.test(parts$PullAir__change)$p.value, 3), "\n")

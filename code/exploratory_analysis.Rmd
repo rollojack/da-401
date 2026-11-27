@@ -8,6 +8,8 @@ output:
 ---
 
 ```{r setup, include=FALSE}
+# Paths are relative to the repository root (this file lives in code/).
+knitr::opts_knit$set(root.dir = normalizePath(".."))
 knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
 
 # ---- one-time package install (uncomment if any of these aren't installed) ----
@@ -19,16 +21,18 @@ library(readr)
 library(ggplot2)
 library(patchwork)
 
-# All PNGs are written here. Change this if you want them somewhere else.
-out_dir <- "."
-dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+# All PNGs are written here.
+out_dir <- "figures/exploratory"   # created in the next chunk, once root.dir applies
 ```
 
 ## Data
 
 ```{r load-data}
-# Point this at wherever FanGraphs_Batted_Ball_Splits.csv lives on your machine.
-fg <- read_csv("FanGraphs_Batted_Ball_Splits.csv", show_col_types = FALSE) %>%
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+
+# The _WithID file is the cleaned participant table used by the main analysis
+# (the raw collection file still holds a template example row).
+fg <- read_csv("data/FanGraphs_Batted_Ball_Splits_WithID.csv", show_col_types = FALSE) %>%
   filter(!is.na(Player))
 
 metrics <- c("Pull%", "Cent%", "Oppo%", "GB%", "FB%", "LD%", "HR/FB", "K%")
@@ -100,7 +104,7 @@ res <- bind_rows(lapply(metrics, paired_test)) %>%
 res %>% arrange(desc(metric)) %>% mutate(across(where(is.numeric), ~round(., 3)))
 
 write_csv(res %>% mutate(metric = as.character(metric)),
-          file.path(out_dir, "exploratory_results_table.csv"))
+          "data/Exploratory_Results_Table.csv")
 ```
 
 ## Chart 1 -- headline summary: mean change across all 8 metrics
