@@ -1,0 +1,3 @@
+"analysis","estimate","ci_low","ci_high","t","df","p","n"
+"Pull-Air% change within all participants (paired t)",0.730163331732167,-0.240554337678273,1.70088100114261,1.49581068286894,84,0.138450764676716,85
+"Pull-Air% change, matched derby vs control (unadjusted Welch t)",0.96786838917529,-0.405719496042823,2.3414562743934,1.39358019199545,134.541219733758,0.165742194326486,142

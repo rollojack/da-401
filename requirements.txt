@@ -1,0 +1,4 @@
+# Python packages used by code/*.py and data/*.py (tested with Python 3.14)
+pandas>=2.2
+numpy>=2.0
+pybaseball>=2.2.7

@@ -9,7 +9,17 @@
 # Confidence levels follow the tests they illustrate: 95% for the primary
 # outcome, 97.5% (Bonferroni-adjusted) for the secondary outcomes.
 #
-# Run from the repo root:  Rscript code/figures.R
+# Run (from anywhere):  Rscript code/figures.R
+
+# Run from anywhere: find this script's folder (Rscript or source()) and move to
+# the repository root, so every path below is relative to the repo. Opening
+# da-401.Rproj in RStudio sets the same working directory.
+local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (!length(f)) f <- tryCatch(sys.frame(1)$ofile, error = function(e) NULL)
+  if (length(f)) setwd(file.path(dirname(normalizePath(f)), ".."))
+  if (!dir.exists("data")) stop("Set the working directory to the da-401 repository root.")
+})
 
 library(ggplot2)
 library(patchwork)

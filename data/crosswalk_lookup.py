@@ -20,6 +20,7 @@ current directory (it will NOT overwrite your original in place unless you pass
 the same filename for both arguments).
 """
 
+import os
 import sys
 import re
 import csv
@@ -211,6 +212,8 @@ def _clean_id(value):
 
 
 def main():
+    # Default file names live next to this script (data/), wherever it is run from.
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
     in_path = sys.argv[1] if len(sys.argv) > 1 else "ID_Crosswalk.csv"
     out_path = sys.argv[2] if len(sys.argv) > 2 else "ID_Crosswalk.csv"
 

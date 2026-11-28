@@ -22,7 +22,7 @@ Half-season boundaries come from savant_pull.py's ALL_STAR_GAME_DATE.
 Input CSV needs columns: Player, MLBAM ID, Season
 Output is appended row by row; re-running skips rows already in the output.
 
-Usage (from the repo root):
+Usage (from anywhere; relative paths are read from the repo root):
     python code/pull_statcast_halves.py data/Control_Pool.csv 1st data/Statcast_Pool_H1.csv
 """
 import os
@@ -32,6 +32,9 @@ import importlib.util
 
 import pandas as pd
 from pybaseball import statcast_batter
+
+# Run from anywhere: every path below is relative to the repository root.
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location(

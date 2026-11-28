@@ -1,10 +1,14 @@
+# ORIGINAL (rough-draft) analysis with the Pull-Air Index as the primary outcome.
+# Superseded after peer review by code/revised_analysis.Rmd (Pull-Air%, with
+# Pull% and Air% separately); kept so the rough-draft results can be reproduced.
+#
 # Primary and secondary analyses: Home Run Derby participation and change in
 # batted-ball approach.
 #
 # Input:  data/Analysis_Dataset.csv  (from code/build_analysis_dataset.py)
 # Output: printed results + data/Results.csv
 #
-# Run from the repo root:  Rscript code/primary_analysis.R
+# Run (from anywhere):  Rscript code/primary_analysis.R
 #
 # Analysis plan (fixed before any second-half result was examined):
 #
@@ -34,6 +38,16 @@
 #   Regime check: one-way ANOVA of PAI_change across regime (timer/swing) x
 #   status (derby/control), Tukey HSD for pairwise contrasts. The swing regime
 #   (2026) has only a handful of pairs, so this is underpowered.
+
+# Run from anywhere: find this script's folder (Rscript or source()) and move to
+# the repository root, so every path below is relative to the repo. Opening
+# da-401.Rproj in RStudio sets the same working directory.
+local({
+  f <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+  if (!length(f)) f <- tryCatch(sys.frame(1)$ofile, error = function(e) NULL)
+  if (length(f)) setwd(file.path(dirname(normalizePath(f)), ".."))
+  if (!dir.exists("data")) stop("Set the working directory to the da-401 repository root.")
+})
 
 ALPHA_PRIMARY   <- 0.05
 N_SECONDARY     <- 2

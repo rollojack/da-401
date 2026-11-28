@@ -15,12 +15,16 @@ register via pybaseball.
 K% is not in the Batted Ball preset, so it is left blank here and taken from
 Statcast (which matched FanGraphs K% exactly in spot checks).
 
-Usage (from the repo root):
+Usage (from anywhere; relative paths are read from the repo root):
     python code/build_control_fangraphs.py
 """
 import unicodedata
 import pandas as pd
 from pybaseball import playerid_reverse_lookup
+import os
+
+# Run from anywhere: every path below is relative to the repository root.
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 SEASONS = [2015, 2016, 2017, 2018, 2019, 2021, 2022, 2023, 2024, 2025, 2026]
 STATS = ["Pull%", "Cent%", "Oppo%", "GB%", "FB%", "LD%", "HR/FB"]

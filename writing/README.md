@@ -1,3 +1,3 @@
-# Writing Folder
+# Writing
 
-This folder contains writing files for your project.
+Proposal, literature review, research design, and drafts. The current draft is `Rollo 401 Revised Draft (tracked changes).docx`.

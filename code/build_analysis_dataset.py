@@ -19,11 +19,16 @@ Inputs (data/): Matched_Pairs.csv, Unmatched_Participants.csv,
     Statcast_HR_Participants.csv, Statcast_HR_Controls.csv (HR spray)
 Outputs (data/): Analysis_Dataset.csv, PAI_Reference_Stats.csv
 
-Usage (from the repo root):
+Usage (from anywhere; relative paths are read from the repo root):
     python code/build_analysis_dataset.py
 """
+import os
+
 import pandas as pd
 from build_control_fangraphs import load_exports, norm
+
+# Run from anywhere: every path below is relative to the repository root.
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 MIN_PA = 150          # must match code/matching.R
 SWING_REGIME_FROM = 2026

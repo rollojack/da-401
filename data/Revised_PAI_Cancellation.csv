@@ -1,0 +1,7 @@
+"quantity","value"
+"player-seasons",156
+"components moved in opposite directions",89
+"|change in PAI| < 0.10 SD",24
+"...of which a component moved >= 0.30 SD",16
+"correlation of component changes (dz_pull, dz_fb)",-0.12
+"correlation of PAI change with Pull-Air% change",0.56

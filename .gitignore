@@ -1,0 +1,21 @@
+# R / RStudio
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+*_cache/
+*_files/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Office lock / autosave files
+~$*
+*(AutoRecovered)*
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

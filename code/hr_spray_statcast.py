@@ -15,7 +15,7 @@ Input CSV needs columns: Player, MLBAM ID, Season
 Output: one row per home run (appended; re-running skips player-seasons
 already in the output).
 
-Usage (from the repo root):
+Usage (from anywhere; relative paths are read from the repo root):
     python code/hr_spray_statcast.py data/Participants_WithID.csv data/Statcast_HR_Participants.csv
 """
 import os
@@ -26,6 +26,9 @@ from datetime import date
 
 import pandas as pd
 from pybaseball import statcast_batter
+
+# Run from anywhere: every path below is relative to the repository root.
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 THRESHOLD = 15
 

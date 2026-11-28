@@ -55,6 +55,7 @@ Usage:
         (explicit paths, in case you're not running it from the data folder)
 """
 
+import os
 import sys
 import csv
 import time
@@ -212,6 +213,8 @@ def build_checklist_row(player, mlbam_id, fangraphs_id, season, half):
 
 
 def main():
+    # Default file names live next to this script (data/), wherever it is run from.
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
     participants_path = sys.argv[1] if len(sys.argv) > 1 else "Participants.csv"
     crosswalk_path = sys.argv[2] if len(sys.argv) > 2 else "ID_Crosswalk.csv"
     out_path = sys.argv[3] if len(sys.argv) > 3 else "Savant_Batted_Ball.csv"
