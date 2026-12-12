@@ -20,8 +20,8 @@ The full results, with every table and figure, are in [`code/revised_analysis.ht
 |---|---|
 | `code/` | Every script, in the run order below, plus the knitted analysis (`revised_analysis.html`) |
 | `data/` | Raw inputs, intermediate files, and results tables (see [`data/README.md`](data/README.md)) |
-| `figures/` | Every figure in the paper |
-| `writing/` | Proposal, research design, literature review, and drafts |
+| `figures/` | Every figure in the paper; `figures/poster/` holds the poster charts |
+| `writing/` | The final paper, its tracked-changes version, the peer review response, the defense slides, and earlier drafts (see [`writing/README.md`](writing/README.md)) |
 
 ## Setup
 
@@ -52,8 +52,11 @@ open `code/revised_analysis.Rmd` in RStudio and click **Knit**, or run
 Rscript -e "rmarkdown::render('code/revised_analysis.Rmd')"
 ```
 
-This rewrites `code/revised_analysis.html`, the `data/Revised_*.csv` and `data/WholeField_*.csv` tables, and
-figures `figR1`–`figR5`.
+This rewrites `code/revised_analysis.html`, the `data/Revised_*.csv`, `data/WholeField_*.csv`, and
+`data/Additional_Checks.csv` tables, and figures `figR1`–`figR5`. `Additional_Checks.csv` holds the smaller
+results cited in the paper and the peer review response (the pulled-ground-ball model, batting side of
+unmatched participants, controls who were Derby participants in other seasons, the home-run range, and the
+plate-appearance check).
 
 **Full pipeline.** Steps 1, 3, 5, and 7 download from Baseball Savant or the MLB Stats API (step 7 takes about an
 hour; the Statcast scripts skip player-seasons already pulled, so they can be stopped and restarted). FanGraphs
@@ -72,6 +75,7 @@ splits cannot be downloaded automatically; they were copied by hand into `data/f
 | 9 | knit `code/revised_analysis.Rmd` | results tables, figures R1–R5, `code/revised_analysis.html` |
 | 10 | `Rscript code/model_diagnostics.R` | `figures/figA1_diagnostics.png` (paper Figure B1) |
 | 11 | `Rscript code/figures.R` | paper Figures 1, 2, and 4 |
+| 12 | `Rscript code/poster_figures.R` | poster charts in `figures/poster/` |
 
 `code/primary_analysis.R` is the rough draft's analysis with the original Pull-Air Index. It is kept so those
 results can be reproduced; the revised analysis replaces it. `code/exploratory_analysis.Rmd` is the early
