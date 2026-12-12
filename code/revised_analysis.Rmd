@@ -299,6 +299,7 @@ ff_out <- c("PullAirpct_change" = "Pull-Air%", "Pullpct_change" = "Pull%",
             "PullGBpct_change" = "Pull-GB%", "SprayAngle_change" = "Mean spray angle")
 base_of <- function(o) sub("_change$", "_1st", o)
 m$pull_c <- m$Pullpct_1st - pull_avg          # centered at the dataset average
+N_WF <- length(ff_out) * length(GROUPS)      # 12 group-level comparisons
 
 ff_rows <- list(); int_rows <- list()
 for (o in names(ff_out)) {
@@ -307,6 +308,9 @@ for (o in names(ff_out)) {
   fit <- lm(f, data = m)
   vc <- vcovCL(fit, cluster = m$mlbam_id[as.integer(rownames(model.frame(fit)))])
   ct <- coeftest(fit, vcov. = vc); q <- qt(0.975, fit$df.residual)
+  # Bonferroni-adjusted interval for the N_WF group-level comparisons
+  # (6 outcomes x 2 groups), used in Figure 7
+  q_adj <- qt(1 - 0.05 / (2 * N_WF), fit$df.residual)
   term_of <- function(g) { t <- paste0("spray_group", g, ":derby")
                            if (t %in% rownames(ct)) t else paste0("derby:spray_group", g) }
   for (g in GROUPS) {
@@ -314,7 +318,10 @@ for (o in names(ff_out)) {
     ff_rows[[length(ff_rows) + 1]] <- data.frame(
       outcome = ff_out[[o]], spray_group = g, estimate = ct[t, 1], se = ct[t, 2],
       ci_low = ct[t, 1] - q * ct[t, 2], ci_high = ct[t, 1] + q * ct[t, 2],
-      p = ct[t, 4], n_pairs = sum(m$spray_group == g & m$derby == 1))
+      p = ct[t, 4],
+      ci_low_bonf = ct[t, 1] - q_adj * ct[t, 2], ci_high_bonf = ct[t, 1] + q_adj * ct[t, 2],
+      p_bonf = min(1, ct[t, 4] * N_WF),
+      n_pairs = sum(m$spray_group == g & m$derby == 1))
   }
   # whole-field minus pull-oriented Derby effect, with its clustered SE
   t1 <- term_of(GROUPS[1]); t2 <- term_of(GROUPS[2])
@@ -367,7 +374,66 @@ write.csv(ctrl_within, "data/WholeField_Within_Controls.csv", row.names = FALSE)
 kable(ctrl_within, digits = 2)
 ```
 
-# 6. Figures
+# 6. Additional checks reported in the paper
+
+Smaller results cited in the paper and in the response to peer review. All are
+written to `data/Additional_Checks.csv`.
+
+```{r additional-checks}
+checks <- list()
+add_check <- function(check, value, detail = "") {
+  checks[[length(checks) + 1]] <<- data.frame(check = check, value = value, detail = detail)
+}
+
+# (a) Pulled ground balls: same adjusted model as the other outcomes (exploratory)
+gb <- fit_model("PullGBpct_change", "PullGBpct_1st", m)
+gb_ci <- confint(gb, "derby")
+gb_ct <- summary(gb)$coefficients["derby", ]
+add_check("Pull-GB%: adjusted Derby difference (pp)", sprintf("%.2f", gb_ct[1]),
+          sprintf("95%% CI [%.2f, %.2f], p = %.3f, n = %d", gb_ci[1], gb_ci[2], gb_ct[4], nobs(gb)))
+
+# (b) Second-half home runs among matched hitters (why HR Pull% is noisy)
+add_check("Second-half HR, matched hitters: range", paste(range(m$HR_2nd), collapse = " to "),
+          sprintf("participants %s; controls %s",
+                  paste(range(m$HR_2nd[m$derby == 1]), collapse = "-"),
+                  paste(range(m$HR_2nd[m$derby == 0]), collapse = "-")))
+
+# (c) Batting side of unmatched vs. matched participants, from the side recorded on each batted ball
+bb <- read.csv("data/Statcast_Batted_Balls.csv")
+side <- aggregate(stand ~ MLBAM.ID + Season, bb, function(s) {
+  l <- mean(s == "L"); if (l > 0.9) "L" else if (l < 0.1) "R" else "S" })
+names(side) <- c("mlbam_id", "season", "bats")
+pp <- merge(d[d$derby == 1, c("mlbam_id", "season", "matched")], side)
+add_check("Unmatched participants batting left-handed", sprintf("%d of %d", sum(pp$bats == "L" & pp$matched == 0), sum(pp$matched == 0)),
+          "L = more than 90% of batted balls from the left side")
+add_check("Matched participants batting left-handed", sprintf("%d of %d", sum(pp$bats == "L" & pp$matched == 1), sum(pp$matched == 1)),
+          sprintf("switch hitters among matched participants: %d", sum(pp$bats == "S" & pp$matched == 1)))
+
+# (d) Controls who were Derby participants in another season
+part <- read.csv("data/Participants_WithID.csv", check.names = FALSE)
+ctl <- m[m$derby == 0, ]
+ever <- ctl$mlbam_id %in% part$`MLBAM ID`
+add_check("Controls who were Derby participants in another season", sprintf("%d of %d", sum(ever), nrow(ctl)),
+          sprintf("%d different players", length(unique(ctl$mlbam_id[ever]))))
+
+# (e) Plate appearances (peer review): add first-half PA to each model
+cat(sprintf("First-half PA after matching: participants %.0f, controls %.0f\n",
+            mean(m$PA_1st[m$derby == 1]), mean(m$PA_1st[m$derby == 0])))
+for (s in spec[1:5]) {
+  base <- fit_model(s[[1]], s[[2]], m, drop = s[[6]])
+  with_pa <- lm(update(formula(base), . ~ . + PA_1st), data = model.frame(base) |> cbind(PA_1st = m$PA_1st[as.integer(rownames(model.frame(base)))]))
+  b0 <- coef(base)["derby"]; b1 <- coef(with_pa)["derby"]; pa <- summary(with_pa)$coefficients["PA_1st", ]
+  add_check(paste0("Adding first-half PA: ", s[[3]]), sprintf("%+.2f -> %+.2f", b0, b1),
+            sprintf("Derby p %.3f -> %.3f; PA coefficient p = %.3f",
+                    summary(base)$coefficients["derby", 4], summary(with_pa)$coefficients["derby", 4], pa[4]))
+}
+
+checks <- do.call(rbind, checks)
+write.csv(checks, "data/Additional_Checks.csv", row.names = FALSE)
+kable(checks)
+```
+
+# 7. Figures
 
 ```{r figures, fig.height=4}
 DERBY <- "#2a78d6"; CONTROL <- "#eb6834"; NEUTRAL <- "#9a9993"
@@ -448,14 +514,16 @@ ffp$spray_group <- factor(ffp$spray_group, levels = rev(GROUPS))
 ffp$outcome <- factor(ffp$outcome, levels = c("Pull-Air%", "Pull%", "Air%", "Oppo%"))
 r4 <- ggplot(ffp, aes(estimate, spray_group)) +
   geom_vline(xintercept = 0, colour = INK2) +
-  geom_errorbar(aes(xmin = ci_low, xmax = ci_high), orientation = "y", width = 0.2, colour = DERBY) +
+  geom_errorbar(aes(xmin = ci_low_bonf, xmax = ci_high_bonf), orientation = "y", width = 0.2, colour = DERBY) +
   geom_point(colour = DERBY, size = 2.6) +
   facet_wrap(~outcome, nrow = 1) +
+  scale_x_continuous(breaks = c(-4, 0, 4), limits = c(-6, 6)) +
   labs(title = "Derby effect for whole-field and pull-oriented participants",
        subtitle = "Adjusted Derby-minus-control difference in first-to-second-half change",
-       x = "Percentage points (95% CI, clustered by player)", y = NULL,
-       caption = wrap(sprintf("Whole-field: participant's first-half Pull%% below the dataset average of %.1f%% (%d pairs); pull-oriented: at or above it (%d pairs). Controls are grouped with their participant. Exploratory.", pull_avg, sum(m$derby == 1 & m$spray_group == GROUPS[1]), sum(m$derby == 1 & m$spray_group == GROUPS[2])), 100)) +
-  theme_paper()
+       x = sprintf("Percentage points (Bonferroni-adjusted %.1f%% CI, clustered by player)", 100 * (1 - 0.05 / N_WF)),
+       y = NULL,
+       caption = wrap(sprintf("Intervals are adjusted for the %d group-level comparisons (6 outcomes × 2 groups). Whole-field: participant's first-half Pull%% below the dataset average of %.1f%% (%d pairs); pull-oriented: at or above it (%d pairs). Controls are grouped with their participant. Exploratory.", N_WF, pull_avg, sum(m$derby == 1 & m$spray_group == GROUPS[1]), sum(m$derby == 1 & m$spray_group == GROUPS[2])), 100)) +
+  theme_paper() + theme(panel.spacing.x = unit(1.2, "lines"))
 save_fig(r4, "figR4_wholefield_effects.png", 3.6); r4
 
 # R5: change in Pull% against first-half Pull%, by group

@@ -45,5 +45,6 @@ See the root [README](../README.md) for the script that produces each file.
 | `Revised_Robustness.csv`, `Revised_Diagnostics.csv` | Robust and clustered SEs, influence refits, assumption tests |
 | `Revised_Group_Means.csv`, `Revised_Supporting.csv` | Group means by half; supporting *t*-tests |
 | `Revised_PAI_Cancellation.csv` | How often the original index's components offset each other |
+| `Additional_Checks.csv` | Smaller results cited in the paper and peer review response: pulled-ground-ball model, batting side, control overlap, home-run range, plate-appearance check |
 | `WholeField_*.csv` | Whole-field analysis: dataset-average spray benchmark, Derby effect by group, interaction models, within-group changes |
 | `Results.csv`, `Model_Diagnostics.csv`, `Model_Robustness.csv` | Rough-draft results (`Model_*` now reflect the revised models) |
